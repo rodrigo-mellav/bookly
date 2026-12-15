@@ -1,0 +1,62 @@
+{% extends 'core/base.html' %}
+{% load humanize %}
+
+{% block title %}
+    {% if selected_category %}
+        Bookly | Libros de {{ selected_category }}
+    {% elif query %}
+        Bookly | Resultados para "{{ query }}"
+    {% else %}
+        Bookly | Buscar libros
+    {% endif %}
+{% endblock %}
+
+{% block content %}
+<main class="content search-page">
+    <div class="content-header{% if not query and not selected_category %} search-header-empty{% endif %}">
+        {% if selected_category %}
+            <h1 class="title">Libros de {{ selected_category }}</h1>
+            <p class="search-status">{{ count }} resultado{{ count|pluralize }} encontrados</p>
+        {% elif query %}
+            <h1 class="title">Resultados para "{{ query }}"</h1>
+            <p class="search-status">{{ count }} resultado{{ count|pluralize }} encontrados</p>
+        {% else %}
+            <h1 class="title">Buscar libros</h1>
+            <p class="search-status search-status-empty">Ingresa un término para buscar</p>
+        {% endif %}
+    </div>
+
+    {% if results %}
+    <div class="products">
+        {% for book in results %}
+        <div class="card" data-sku="{{ book.sku }}" data-title="{{ book.title }}" data-price="{{ book.price }}" data-image="{{ book.image_url|default:'https://via.placeholder.com/300x400?text=Sin+imagen' }}">
+            <a href="{% url 'libro_detalles' book.sku %}" class="card-thumb" aria-label="Ver detalles de {{ book.title }}">
+                <img src="{{ book.image_url|default:'https://via.placeholder.com/300x400?text=Sin+imagen' }}" alt="{{ book.title }}">
+            </a>
+            <h3>{{ book.title }}</h3>
+            <p>
+                Precio:
+                <span class="price">${{ book.price|intcomma }}</span>
+                {% if book.price_old %}
+                    <span class="old-price" style="margin-left:8px; color:var(--autumn-ochre); text-decoration:line-through;">${{ book.price_old|intcomma }}</span>
+                {% endif %}
+            </p>
+            {% if book.stock > 0 %}
+            <button class="add-to-cart" type="button">AGREGAR AL CARRITO</button>
+            {% else %}
+            <button type="button" disabled>Sin stock</button>
+            {% endif %}
+        </div>
+        {% endfor %}
+    </div>
+    {% else %}
+        {% if query or selected_category %}
+        <section class="search-empty">
+            <div class="empty-icon" aria-hidden="true"></div>
+            <h2>No se encontraron resultados</h2>
+            <p class="hint">Intenta con otros términos de búsqueda</p>
+        </section>
+        {% endif %}
+    {% endif %}
+</main>
+{% endblock %}

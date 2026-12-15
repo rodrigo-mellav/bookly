@@ -1,0 +1,5 @@
+venv/.venv/
+
+.env.example
+.env
+venv/
