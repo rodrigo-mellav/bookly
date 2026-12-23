@@ -2,7 +2,7 @@
 
 Bookly es una tienda web de libros desarrollada con Django. Permite descubrir y buscar libros, mantener un carrito de compras, gestionar direcciones y perfiles, pagar pedidos mediante Flow, seguir el estado de cada compra y administrar el catálogo desde paneles exclusivos para administradores.
 
-El proyecto está preparado para ejecutarse localmente y desplegarse en Render, usando MySQL como base de datos principal, WhiteNoise para archivos estáticos, Brevo/Anymail para correos y ReportLab para generar boletas PDF.
+El proyecto está preparado para ejecutarse localmente usando MySQL como base de datos principal, Brevo/Anymail para correos y ReportLab para generar boletas PDF.
 
 ## Funcionalidades
 
@@ -112,8 +112,6 @@ El proyecto está preparado para ejecutarse localmente y desplegarse en Render, 
 - Django Admin
 - django-anymail
 - django-extensions
-- Gunicorn
-- Whitenoise
 
 ### Base de datos
 
@@ -258,7 +256,6 @@ Abre `http://127.0.0.1:8000/`.
 | Variable | Uso |
 |---|---|
 | `DJANGO_SECRET_KEY` | Firma de cookies, sesiones y tokens de Django |
-| `DJANGO_ENV` | Usa `production` para activar ajustes seguros de producción |
 | `DB_NAME` | Nombre de la base de datos MySQL |
 | `DB_USER` | Usuario de MySQL |
 | `DB_PASSWORD` | Contraseña de MySQL |
@@ -324,12 +321,6 @@ python manage.py seed_orders --count 50
 
 La cantidad debe estar entre 50 y 100. Los pedidos se distribuyen entre los últimos 6 y 12 meses.
 
-### Recolectar archivos estáticos
-
-```bash
-python manage.py collectstatic --noinput
-```
-
 ### Generar un diagrama del modelo
 
 ```bash
@@ -383,39 +374,3 @@ python manage.py graph_models core -o core/models.png
 9. El pedido pasa a `paid`, se descuenta el stock y se registra el cupón.
 10. Se envían la boleta PDF y el correo de estado inicial.
 11. El administrador actualiza el seguimiento y el usuario puede revisar el pedido.
-
-## Seguridad y producción
-
-Cuando `DJANGO_ENV=production`, Django activa:
-
-- `DEBUG=False`
-- redirección HTTPS;
-- cookies de sesión y CSRF seguras;
-- HSTS;
-- SSL obligatorio para la conexión configurada a MySQL;
-- ajuste de redirección SSL.
-
-En Render deben configurarse las variables de entorno listadas anteriormente y el comando de inicio puede ser:
-
-```bash
-gunicorn Bookly.wsgi:application
-```
-
-Antes de desplegar:
-
-```bash
-python manage.py migrate
-python manage.py collectstatic --noinput
-```
-
-## Despliegue con Render
-
-Configuración base:
-
-- Runtime: Python
-- Build: `pip install -r requirements.txt`
-- Start: `gunicorn Bookly.wsgi:application`
-- Base de datos: MySQL externa o gestionada
-- Static: recolectado con `collectstatic` y servido por WhiteNoise
-
-El host `bookly-6dsb.onrender.com` ya está incluido en `ALLOWED_HOSTS`. Si se usa otro dominio, debe agregarse en [`settings.py`](./Bookly/settings.py).
