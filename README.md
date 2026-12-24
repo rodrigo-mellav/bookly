@@ -1,8 +1,8 @@
 # Bookly
 
-Bookly es una tienda web de libros desarrollada con Django. Permite descubrir y buscar libros, mantener un carrito de compras, gestionar direcciones y perfiles, pagar pedidos mediante Flow, seguir el estado de cada compra y administrar el catálogo desde paneles exclusivos para administradores.
-
-El proyecto está preparado para ejecutarse localmente usando MySQL como base de datos principal, Brevo/Anymail para correos y ReportLab para generar boletas PDF.
+Bookly es un e-commerce de libros con catálogo, carrito y checkout, gestión de pedidos, analítica administrativa y recomendaciones basadas en ML.
+Stack: Python 3.12+, Django 5.2.8, MySQL, JavaScript nativo, Flow Sandbox, Brevo/Anymail, ReportLab y scikit-learn.
+Los pagos son exclusivamente de prueba: no se procesan pagos reales ni dinero en producción.
 
 ## Funcionalidades
 
@@ -31,7 +31,7 @@ El proyecto está preparado para ejecutarse localmente usando MySQL como base de
 
 ### Carrito y checkout
 
-- Carrito administrado desde JavaScript en el navegador.
+- Carrito administrado con JavaScript nativo y `localStorage`.
 - Diferentes etapas de compra: carrito, datos y dirección, entrega y pago.
 - Validación de datos personales y dirección antes de continuar.
 - Selección de tipo de despacho y cálculo del costo de envío.
@@ -42,21 +42,19 @@ El proyecto está preparado para ejecutarse localmente usando MySQL como base de
 
 ### Pagos con Flow
 
-- Creación de una transacción en Flow con firma HMAC.
-- Redirección al checkout de Flow.
-- Rutas de retorno y callback.
-- Consulta del estado de pago.
-- Registro de estados `creada`, `pagada`, `cancelada` o `error`.
-- Actualización atómica del inventario una sola vez al confirmar el pago.
-- Registro del cupón utilizado y marcado de ventas pagadas.
-- Integración disponible tanto con el sandbox como con la URL configurada de la API de Flow.
+- La configuración de referencia usa únicamente Flow Sandbox; no se ofrecen cobros productivos ni se procesa dinero real.
+- Solicitudes firmadas con HMAC y rutas de retorno y callback para consultar el resultado de la prueba.
+- Estados de pedido (`Order.status`): `created` (Creada), `paid` (Pagada), `canceled` (Cancelado) y `error` (Error).
+- El inventario se actualiza una vez cuando la respuesta de prueba confirma el estado `paid`.
+- `FLOW_MOCK=true` en desarrollo crea un pedido simulado sin llamar a Flow; no simula una confirmación de pago.
+- `FLOW_BASE_URL` se puede configurar: mantenerlo en Sandbox y no usar URL ni credenciales productivas.
 
 ### Pedidos y seguimiento
 
 - Historial de pedidos paginable por usuario.
-- Descarga de boleta electrónica en PDF.
+- Descarga de comprobante PDF del pedido.
 - Confirmación de pedido.
-- Estados de seguimiento: solicitud de compra, confirmación de productos, preparación, en camino y entregado.
+- Estados de seguimiento (`tracking_status`): `solicitud_compra` (Solicitud de compra), `confirmacion_productos` (Confirmación de productos), `preparando` (Preparando pedido), `en_camino` (En camino) y `entregado` (Entregado).
 - Fecha estimada de entrega.
 - Cancelación de pedidos pendientes vencidos.
 - Envíos transaccionales por correo al confirmar la compra y al cambiar el estado.
@@ -102,45 +100,47 @@ El proyecto está preparado para ejecutarse localmente usando MySQL como base de
 - Métricas de pérdida, varianza explicada y Precision@K.
 - Matriz de confusión y informe de clasificación.
 - Exportación de imágenes de métricas en `core/ml_reports/`.
+- Las métricas de TruncatedSVD se calculan con datos sintéticos de 1.000 usuarios simulados y sirven como demostración, no como evaluación de compras reales.
 
 ## Tecnologías
 
 ### Backend
 
-- Python
-- Django 5.2
-- Django Admin
-- django-anymail
-- django-extensions
+- Python 3.12 o superior (requerido por las versiones fijadas de NumPy y SciPy).
+- Django 5.2.8.
+- `mysqlclient` 2.2.8 para MySQL.
+- `django-anymail` 15.2 y `django-extensions` 4.1.
+- `requests` 2.34.2 para las llamadas a Flow Sandbox.
+- `gunicorn` 27.0.1 y `whitenoise` 6.12.0 para despliegue y archivos estáticos.
+- `graphviz` 0.20.3 y `pydotplus` 2.0.2 para generar diagramas de modelos.
 
 ### Base de datos
 
-- MySQL mediante `mysqlclient`
-- SQLite disponible como archivo local `db.sqlite3`, aunque la configuración actual apunta a MySQL
+- MySQL mediante `mysqlclient`; la configuración solicita conexión SSL.
+- Si existe un `db.sqlite3` local, no es la base de datos activa: `Bookly/settings.py` configura MySQL. Usar SQLite requiere cambiar el backend.
 
 ### Frontend
 
 - HTML5 y templates de Django
 - CSS
 - JavaScript nativo
-- Django Humanize
+- `localStorage` para conservar el carrito en el navegador; el proyecto no usa `sessionStorage` para este flujo.
+- `django.contrib.humanize` (incluido con Django)
 - SweetAlert utilizado en confirmaciones administrativas
-- JSON y `sessionStorage` para el carrito
 
 ### Pagos y correo
 
-- Flow Payment API
-- Brevo a través de Anymail
-- ReportLab para PDF
-- HMAC/SHA256 para firmar parámetros enviados a Flow
+- Flow Payment API en Sandbox; no se procesan pagos reales ni dinero en producción.
+- Brevo a través de `django-anymail` 15.2.
+- ReportLab 4.4.4 para comprobantes PDF.
+- HMAC/SHA256 de la biblioteca estándar para firmar solicitudes de prueba.
 
 ### Ciencia de datos
 
-- NumPy
-- pandas
-- scikit-learn
-- Matplotlib
-- Seaborn
+- NumPy 2.5.4, pandas 3.1.0, SciPy 1.18.1 y scikit-learn 1.9.1.
+- Matplotlib 3.11.2 y Seaborn 0.13.2 para informes de métricas.
+
+Las versiones indicadas corresponden a los pins de `requirements.txt`; el archivo contiene también dependencias transitivas y herramientas auxiliares.
 
 ## Estructura del proyecto
 
@@ -165,7 +165,6 @@ bookly/
 │   ├── signals.py
 │   ├── tests.py
 │   └── views.py
-├── db.sqlite3              # Base de datos SQLite local incluida
 ├── manage.py
 ├── requirements.txt
 └── README.md
@@ -173,10 +172,11 @@ bookly/
 
 ## Requisitos
 
-- Python 3.10 o superior recomendado
-- Base de datos MySQL para la configuración actual
-- Cuenta de Flow para pagos reales o sandbox
-- Cuenta de Brevo para enviar correos
+- Python 3.12 o superior.
+- MySQL accesible por la aplicación; la configuración requiere SSL. Si MySQL escucha en el puerto local `3307`, configura `DB_PORT=3307`.
+- `mysqlclient` puede requerir bibliotecas de desarrollo de MySQL y un compilador C, según el sistema operativo.
+- Credenciales de Flow Sandbox para probar la integración; no se realizan cobros reales ni se procesa dinero en producción.
+- Credenciales de Brevo para el envío real de correos; sin ellas, la integración de correo no queda configurada.
 
 ## Instalación local
 
@@ -206,8 +206,8 @@ pip install -r requirements.txt
 Crea un archivo `.env` en la raíz del proyecto con los valores necesarios:
 
 ```dotenv
-DJANGO_SECRET_KEY=una-clave-secreta-larga
 DJANGO_ENV=development
+DJANGO_SECRET_KEY=una-clave-secreta-larga
 
 DB_NAME=nombre_base
 DB_USER=usuario
@@ -218,6 +218,7 @@ DB_PORT=3306
 FLOW_BASE_URL=https://sandbox.flow.cl/api
 FLOW_API_KEY=tu-api-key
 FLOW_SECRET=tu-secret
+FLOW_MOCK=false
 
 SITE_BASE_URL=http://localhost:8000
 
@@ -225,7 +226,9 @@ BREVO_API_KEY=tu-api-key-brevo
 DEFAULT_FROM_EMAIL=correo@dominio.cl
 ```
 
-No debes subir `.env`, claves de Flow ni claves de Brevo al repositorio.
+Este ejemplo configura Flow Sandbox, no pagos productivos. Para desarrollo aislado, `FLOW_MOCK=true` omite la llamada a Flow y solo crea un pedido simulado; debe usarse con `DJANGO_ENV=development`.
+
+No subas `.env`, claves de Flow ni claves de Brevo al repositorio. La configuración de MySQL usa el puerto `3306` en este ejemplo; cámbialo si tu servidor local usa `3307`.
 
 ### 4. Ejecutar migraciones
 
@@ -249,24 +252,30 @@ python manage.py runserver
 
 Abre `http://127.0.0.1:8000/`.
 
-> La configuración de [`settings.py`](./Bookly/settings.py) usa MySQL y espera las variables `DB_*`. Para desarrollo rápido con SQLite requeriría configurar temporalmente otro backend de base de datos.
+> La configuración de [`settings.py`](./Bookly/settings.py) usa MySQL y espera las variables `DB_*`. Un `db.sqlite3` local no cambia esa configuración; usar SQLite requiere cambiar temporalmente el backend.
 
 ## Variables de entorno
 
 | Variable | Uso |
 |---|---|
-| `DJANGO_SECRET_KEY` | Firma de cookies, sesiones y tokens de Django |
+| `DJANGO_ENV` | `production` desactiva `DEBUG` y activa ajustes de seguridad; el ejemplo usa `development` |
+| `DJANGO_SECRET_KEY` | Clave requerida para sesiones, cookies y tokens de Django |
 | `DB_NAME` | Nombre de la base de datos MySQL |
 | `DB_USER` | Usuario de MySQL |
 | `DB_PASSWORD` | Contraseña de MySQL |
 | `DB_HOST` | Host de MySQL |
-| `DB_PORT` | Puerto de MySQL |
-| `FLOW_BASE_URL` | API de Flow, sandbox o producción |
-| `FLOW_API_KEY` | API key de Flow |
-| `FLOW_SECRET` | Secreto para firmar las solicitudes de Flow |
-| `SITE_BASE_URL` | URL pública usada en correos |
+| `DB_PORT` | Puerto de MySQL (no tiene valor predeterminado en `settings.py`) |
+| `FLOW_BASE_URL` | Base de la API; el valor predeterminado es `https://sandbox.flow.cl/api`. Mantener en Sandbox |
+| `FLOW_API_KEY` | Credencial de Flow Sandbox |
+| `FLOW_SECRET` | Secreto Sandbox para firmar solicitudes |
+| `FLOW_MOCK` | Predeterminado `false`; `true` solo con `DJANGO_ENV=development`, simula la creación del pedido sin llamar a Flow |
+| `SITE_BASE_URL` | URL base usada para enlaces de correo; predeterminado `http://localhost:8000` |
 | `BREVO_API_KEY` | API key de Brevo |
-| `DEFAULT_FROM_EMAIL` | Remitente usado por los correos |
+| `DEFAULT_FROM_EMAIL` | Remitente usado por los correos (sin valor predeterminado) |
+
+`DEBUG` no se lee directamente del entorno: es `False` cuando `DJANGO_ENV=production` y `True` en los demás casos.
+
+La integración documentada es exclusivamente de prueba con Flow Sandbox: no se procesan pagos reales ni dinero en producción. Aunque `FLOW_BASE_URL` es configurable, no lo apuntes a una URL productiva ni uses credenciales productivas.
 
 ## Comandos útiles
 
@@ -275,6 +284,8 @@ Abre `http://127.0.0.1:8000/`.
 ```bash
 python manage.py test
 ```
+
+Las pruebas de `core/tests.py` cubren administración de libros y pedidos, autenticación y checkout, eliminación de cuentas, creación y confirmación de pedidos Flow, recomendaciones, correos, comprobantes PDF y analíticas.
 
 ### Crear o aplicar migraciones
 
@@ -327,6 +338,8 @@ La cantidad debe estar entre 50 y 100. Los pedidos se distribuyen entre los últ
 python manage.py graph_models core -o core/models.png
 ```
 
+Este comando también requiere Graphviz instalado en el sistema.
+
 ## Rutas principales
 
 | Ruta | Descripción |
@@ -341,8 +354,8 @@ python manage.py graph_models core -o core/models.png
 | `/checkout/` | Datos y direcciones |
 | `/entrega/` | Selección de entrega |
 | `/pago/` | Confirmación y pago |
-| `/flow/return/` | Retorno desde Flow |
-| `/flow/callback/` | Confirmación asíncrona de Flow |
+| `/flow/return/` | Retorno de la prueba de Flow Sandbox |
+| `/flow/callback/` | Callback de prueba de Flow Sandbox |
 | `/mis_pedidos/` | Historial de pedidos |
 | `/mi-perfil/` | Perfil y direcciones |
 | `/mi-contrasena/` | Cambio de contraseña |
@@ -363,14 +376,21 @@ python manage.py graph_models core -o core/models.png
 
 ## Flujo de compra
 
-1. El usuario navega el catálogo y agrega libros al carrito.
+1. El usuario navega el catálogo y agrega libros al carrito, conservado en `localStorage`.
 2. El usuario inicia sesión y completa sus datos personales.
 3. Selecciona o crea una dirección de despacho.
 4. El sistema obtiene la dirección seleccionada, el costo de envío y los cupones disponibles.
 5. Se crea un pedido con estado `created`.
-6. Django firma y envía la solicitud de pago a Flow.
-7. El usuario completa el pago en Flow.
-8. Flow consulta el retorno o ejecuta el callback.
-9. El pedido pasa a `paid`, se descuenta el stock y se registra el cupón.
+6. En la integración normal, Django firma la solicitud y la envía a Flow Sandbox; en modo `FLOW_MOCK`, solo simula la creación del pedido.
+7. El flujo de Sandbox devuelve el resultado de prueba; no se procesa dinero real ni hay cobros productivos.
+8. El retorno o callback consulta el estado de la prueba.
+9. Si Sandbox confirma `paid`, se actualiza el stock y se registra el cupón.
 10. Se envían la boleta PDF y el correo de estado inicial.
 11. El administrador actualiza el seguimiento y el usuario puede revisar el pedido.
+
+## Notas de seguridad y entorno
+
+- No subas `.env` ni secretos al repositorio. Rota cualquier clave que se haya expuesto.
+- En despliegues configurados como producción, usa `DJANGO_ENV=production` para que `DEBUG=False` y se activen los ajustes HTTPS y cookies seguras.
+- Mantén `FLOW_BASE_URL` y las credenciales en Flow Sandbox; el proyecto no procesa pagos reales ni dinero en producción.
+- Flow construye las URL de retorno y callback desde la solicitud. Para pruebas externas, el sitio debe ser accesible mediante HTTPS.

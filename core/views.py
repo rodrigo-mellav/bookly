@@ -8,9 +8,8 @@ from django.conf import settings
 from django.http import JsonResponse, HttpResponse
 from django.db import IntegrityError, transaction
 from django.utils import timezone
-from datetime import timedelta
+from datetime import datetime, timedelta
 from django.db.models import Case, CharField, Count, Max, Q, Sum, Value, When
-from django.db.models.functions import TruncMonth
 import re
 import hmac
 import hashlib
@@ -40,11 +39,54 @@ from .forms import BookAdminForm, OrderAdminForm
 from .emails import send_order_confirmation_emails, order_email_context, get_request_base_url
 from .receipts import build_receipt_pdf
 from django.core.paginator import Paginator
+import logging
 
 # Create your views here.
 
 ORDER_PAYMENT_TIMEOUT = timedelta(minutes=15)
 COUPON_DISCOUNTS = {'bookly10': 10, 'bookly15': 15}
+logger = logging.getLogger(__name__)
+
+
+class FlowResponseError(Exception):
+    def __init__(self, message, status_code):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def _flow_response_json(response, operation):
+    response_text = response.text or ''
+    logger.warning(
+        '[Flow] %s response status_code=%s url=%s body_preview=%r',
+        operation,
+        response.status_code,
+        getattr(response, 'url', ''),
+        response_text[:300],
+    )
+
+    if not response_text.strip():
+        raise FlowResponseError(
+            f'Flow devolvió una respuesta vacía (HTTP {response.status_code}).',
+            response.status_code,
+        )
+
+    try:
+        data = response.json()
+    except ValueError as exc:
+        content_type = response.headers.get('Content-Type', '').lower()
+        if 'text/html' in content_type or response_text.lstrip().lower().startswith(('<!doctype html', '<html')):
+            message = f'Flow devolvió HTML en lugar de JSON (HTTP {response.status_code}).'
+        else:
+            message = f'Flow devolvió una respuesta no JSON (HTTP {response.status_code}).'
+        raise FlowResponseError(message, response.status_code) from exc
+
+    if not isinstance(data, dict):
+        raise FlowResponseError(
+            f'Flow devolvió JSON con un formato inesperado (HTTP {response.status_code}).',
+            response.status_code,
+        )
+
+    return data
 
 
 def pagination_window(page_obj, window_size=5):
@@ -379,10 +421,13 @@ def analytics_admin_required(view_func):
 @analytics_admin_required
 def analiticas(request):
     filtered_orders = Order.objects.all()
-    available_years = [
-        value.year
-        for value in Order.objects.dates('created_at', 'year', order='DESC')
-    ]
+    available_years = sorted({
+        timezone.localtime(created_at).year
+        for created_at in Order.objects.exclude(
+            created_at__isnull=True,
+        ).values_list('created_at', flat=True).iterator()
+        if created_at is not None
+    }, reverse=True)
     available_months = [
         {'value': value, 'label': label}
         for value, label in enumerate(
@@ -410,10 +455,32 @@ def analiticas(request):
     except (TypeError, ValueError):
         pass
 
-    if selected_year is not None:
-        filtered_orders = filtered_orders.filter(created_at__year=selected_year)
-    if selected_month is not None:
-        filtered_orders = filtered_orders.filter(created_at__month=selected_month)
+    if selected_year is not None or selected_month is not None:
+        years_to_filter = [selected_year] if selected_year is not None else available_years
+        date_filter = Q()
+        current_timezone = timezone.get_current_timezone()
+        for year in years_to_filter:
+            start_month = selected_month or 1
+            start = timezone.make_aware(
+                datetime(year, start_month, 1),
+                current_timezone,
+            )
+            if selected_month is None or selected_month == 12:
+                end = timezone.make_aware(
+                    datetime(year + 1, 1, 1),
+                    current_timezone,
+                )
+            else:
+                end = timezone.make_aware(
+                    datetime(year, selected_month + 1, 1),
+                    current_timezone,
+                )
+            date_filter |= Q(created_at__gte=start, created_at__lt=end)
+        filtered_orders = (
+            filtered_orders.filter(date_filter)
+            if years_to_filter
+            else filtered_orders.none()
+        )
 
     paid_orders = filtered_orders.filter(status='paid')
 
@@ -436,19 +503,22 @@ def analiticas(request):
         .values('title', 'units_sold')
     )
 
-    monthly_rows = (
-        paid_orders
-        .annotate(month=TruncMonth('created_at'))
-        .values('month')
-        .annotate(revenue=Sum('amount'))
-        .order_by('month')
-    )
+    monthly_totals = {}
+    monthly_orders = paid_orders.filter(
+        created_at__isnull=False,
+    ).values_list('created_at', 'amount')
+    for created_at, amount in monthly_orders.iterator():
+        if created_at is None:
+            continue
+        local_created_at = timezone.localtime(created_at)
+        month_key = (local_created_at.year, local_created_at.month)
+        monthly_totals[month_key] = monthly_totals.get(month_key, 0) + amount
     monthly_revenue = [
         {
-            'label': row['month'].strftime('%m/%Y'),
-            'revenue': row['revenue'],
+            'label': f'{month:02d}/{year}',
+            'revenue': monthly_totals[(year, month)],
         }
-        for row in monthly_rows
+        for year, month in sorted(monthly_totals)
     ]
 
     status_rows = (
@@ -993,8 +1063,9 @@ def pago_create(request):
     api_key = settings.FLOW_API_KEY
     secret = settings.FLOW_SECRET
     base_url = settings.FLOW_BASE_URL
+    flow_mock = settings.FLOW_MOCK
 
-    if not (api_key and secret):
+    if not flow_mock and not (api_key and secret):
         return JsonResponse({'error': 'Flow API key/secret not configured'}, status=500)
 
 
@@ -1126,6 +1197,20 @@ def pago_create(request):
     # Limpiar dirección temporal de sesión para próximas compras
     request.session.pop('checkout_address_id', None)
 
+    if flow_mock:
+        token = f'mock-token-{uuid.uuid4().hex}'
+        order.flow_token = token
+        order.flow_order = f'MOCK-{commerce_order}'
+        order.save(update_fields=['flow_token', 'flow_order'])
+        request.session['last_flow_token'] = token
+        return JsonResponse({
+            'mock': True,
+            'status': order.status,
+            'order_id': order.id,
+            'commerce_order': order.commerce_order,
+            'flow_order': order.flow_order,
+            'amount': order.amount,
+        }, status=201)
 
     params = {
         'apiKey': api_key,
@@ -1152,11 +1237,17 @@ def pago_create(request):
 
     try:
         resp = requests.post(f"{base_url}/payment/create", data=payload, timeout=10)
-        data = resp.json()
-        print('[Flow] create status:', resp.status_code)
-        print('[Flow] create response:', data)
-    except Exception as e:
+    except requests.RequestException as e:
         return JsonResponse({'error': 'Flow request failed', 'detail': str(e)}, status=502)
+
+    try:
+        data = _flow_response_json(resp, 'create')
+    except FlowResponseError as e:
+        status_code = e.status_code if 400 <= e.status_code < 600 else 502
+        return JsonResponse({
+            'error': str(e),
+            'flow_status_code': e.status_code,
+        }, status=status_code)
 
     if resp.status_code != 200 or 'token' not in data:
         order.delete()
@@ -1181,7 +1272,6 @@ def pago_create(request):
         provided_url = 'https://sandbox.flow.cl/app/web/pay.php'
         
     checkout_url = f"{provided_url}?token={token}"
-    print('[Flow] Redirecting to NEW order:', checkout_url)
     return redirect(checkout_url)
 
 
@@ -1199,7 +1289,7 @@ def flow_return(request):
 
     try:
         resp = requests.get(f"{base_url}/payment/getStatus", params=params, timeout=10)
-        data = resp.json()
+        data = _flow_response_json(resp, 'getStatus')
     except Exception:
         return redirect('pago')
 
@@ -1276,7 +1366,7 @@ def flow_callback(request):
 
     try:
         resp = requests.get(f"{base_url}/payment/getStatus", params=params, timeout=10)
-        data = resp.json()
+        data = _flow_response_json(resp, 'getStatus callback')
     except Exception:
         return HttpResponse('error', status=502)
 

@@ -26,7 +26,8 @@ _load_dotenv(BASE_DIR / '.env')
 
 # ─── Entorno ───────────────────────────────────────────────────────
 # En Render configurar la variable DJANGO_ENV=production
-IS_PRODUCTION = os.environ.get('DJANGO_ENV') == 'production'
+DJANGO_ENV = os.environ.get('DJANGO_ENV', '')
+IS_PRODUCTION = DJANGO_ENV == 'production'
 
 # W009: Clave secreta segura (se lee del .env o variable de entorno)
 SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY')
@@ -146,6 +147,12 @@ FLOW_BASE_URL = os.getenv('FLOW_BASE_URL', 'https://sandbox.flow.cl/api')
 
 FLOW_API_KEY = os.getenv('FLOW_API_KEY', 'TU_API_KEY_AQUI') 
 FLOW_SECRET = os.getenv('FLOW_SECRET', 'TU_SECRET_KEY_AQUI')
+
+FLOW_MOCK = os.getenv('FLOW_MOCK', 'false').strip().lower() in {'1', 'true', 'yes', 'on'}
+if FLOW_MOCK and DJANGO_ENV != 'development':
+    from django.core.exceptions import ImproperlyConfigured
+
+    raise ImproperlyConfigured('FLOW_MOCK solo se puede activar con DJANGO_ENV=development.')
 
 
 

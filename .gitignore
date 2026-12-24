@@ -1,5 +1,9 @@
 venv/.venv/
 
+staticfiles/
+db.sqlite3
+__pycache__/
+*.pyc
 .env.example
 .env
 venv/

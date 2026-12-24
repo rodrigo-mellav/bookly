@@ -1,9 +1,11 @@
-from datetime import timedelta
+import json
+from datetime import datetime, timedelta, timezone as datetime_timezone
 
+import requests
 from django.contrib.auth import authenticate
 from django.contrib.auth.models import User
 from django.core.management import call_command
-from django.test import Client, TestCase
+from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 from unittest.mock import patch
 
@@ -198,6 +200,64 @@ class AdminOrderNavigationTests(TestCase):
         self.assertNotContains(response, "confirm('¿Eliminar este pedido?")
 
 
+class AnalyticsViewTests(TestCase):
+    def test_analytics_groups_by_local_month_without_database_truncation(self):
+        admin = User.objects.create_superuser(
+            username='analytics-admin',
+            email='analytics-admin@example.com',
+            password='ValidPassword1!',
+        )
+        buyer = User.objects.create_user(
+            username='analytics-buyer',
+            email='analytics-buyer@example.com',
+            password='ValidPassword1!',
+        )
+        march_order = Order.objects.create(
+            user=buyer,
+            commerce_order='ORD-ANALYTICS-MARCH',
+            amount=3000,
+            email=buyer.email,
+            status='paid',
+        )
+        april_order = Order.objects.create(
+            user=buyer,
+            commerce_order='ORD-ANALYTICS-APRIL',
+            amount=5000,
+            email=buyer.email,
+            status='paid',
+        )
+        Order.objects.filter(pk=march_order.pk).update(
+            created_at=datetime(
+                2025,
+                4,
+                1,
+                2,
+                30,
+                tzinfo=datetime_timezone.utc,
+            ),
+        )
+        Order.objects.filter(pk=april_order.pk).update(
+            created_at=datetime(
+                2025,
+                4,
+                15,
+                12,
+                tzinfo=datetime_timezone.utc,
+            ),
+        )
+        self.client.force_login(admin)
+
+        response = self.client.get('/analiticas/?anio=2025&mes=3')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['available_years'], [2025])
+        self.assertEqual(response.context['total_revenue'], 3000)
+        self.assertEqual(
+            response.context['monthly_revenue'],
+            [{'label': '03/2025', 'revenue': 3000}],
+        )
+
+
 class CheckoutAuthenticationTests(TestCase):
     def test_cart_page_has_checkout_button(self):
         user = User.objects.create_user(
@@ -339,9 +399,60 @@ class FlowBuyerDataTests(TestCase):
         optional = _flow_optional_buyer_data(user)
 
         self.assertEqual(optional, {
-            'nombre': 'Raul Gonzales',
-            'rut': '2222222-2',
+            'Nombre Comprador': 'Raul Gonzales',
+            'RUT Comprador': '2222222-2',
         })
+
+
+class FlowPaymentCreationTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username='comprador-flow',
+            email='comprador-flow@example.com',
+            password='ValidPassword1!',
+        )
+        self.book = Book.objects.create(
+            title='Libro Flow',
+            author='Autor',
+            sku='FLOW-BOOK-001',
+            price=10000,
+            stock=2,
+        )
+        self.client.force_login(self.user)
+
+    @patch('core.views.requests.post')
+    @override_settings(FLOW_MOCK=True, FLOW_API_KEY='', FLOW_SECRET='')
+    def test_mock_creates_order_without_calling_flow(self, mock_post):
+        response = self.client.get('/pago/create/', {
+            'cart': json.dumps([{'sku': self.book.sku, 'qty': 1}]),
+        })
+
+        self.assertEqual(response.status_code, 201)
+        payload = response.json()
+        self.assertTrue(payload['mock'])
+        self.assertEqual(payload['status'], 'created')
+        self.assertEqual(Order.objects.count(), 1)
+        self.assertTrue(Order.objects.get().flow_token.startswith('mock-token-'))
+        mock_post.assert_not_called()
+
+    @patch('core.views.requests.post')
+    def test_non_json_flow_response_returns_upstream_status_and_logs_preview(self, mock_post):
+        flow_response = requests.Response()
+        flow_response.status_code = 503
+        flow_response.url = 'https://sandbox.flow.cl/api/payment/create'
+        flow_response.headers['Content-Type'] = 'text/html'
+        flow_response._content = b'<html>service unavailable</html>'
+        mock_post.return_value = flow_response
+
+        with self.assertLogs('core.views', level='WARNING') as captured:
+            response = self.client.get('/pago/create/', {
+                'cart': json.dumps([{'sku': self.book.sku, 'qty': 1}]),
+            })
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()['flow_status_code'], 503)
+        self.assertIn(flow_response.url, captured.output[0])
+        self.assertIn('<html>service unavailable</html>', captured.output[0])
 
 
 class OrderConfirmationTests(TestCase):
